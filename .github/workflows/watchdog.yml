@@ -1,0 +1,57 @@
+name: Keep Render Awake (Watchdog)
+
+# Render's free web service sleeps after ~15 minutes without traffic. GitHub's
+# scheduled workflows can be delayed by 20-60+ minutes, which is longer than
+# that idle timeout. Instead of relying on an exact 5-minute schedule, each run
+# of this workflow stays alive for about 5h 35m and pings production every
+# ~5 minutes. A new run starts every 2 hours, so several runs overlap and the
+# site stays warm even when GitHub delays a scheduled start.
+on:
+  schedule:
+    - cron: "0 */2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  watchdog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Keep scheduled workflows enabled
+        run: |
+          now=$(date +%s)
+          last=$(cat last-activity.txt 2>/dev/null || echo 0)
+          if [ $((now - last)) -gt 604800 ]; then
+            echo "$now" > last-activity.txt
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add last-activity.txt
+            git commit -m "chore: keepalive watchdog heartbeat"
+            git push
+          fi
+
+      - name: Continuously keep production warm
+        run: |
+          ping_once() {
+            local url="https://chaitanyaratham.riseyourhand.com/api/settings?keepalive=watchdog-$(date +%s)"
+            curl -sS -o /dev/null -w "%{http_code}" --max-time 70 --retry 2 --retry-delay 5 "$url" || echo "000"
+          }
+          for i in $(seq 1 68); do
+            ts=$(date -u +%FT%TZ)
+            code=$(ping_once)
+            echo "$ts ping $i/68 -> HTTP $code"
+            if [ "$code" != "200" ]; then
+              sleep 10
+              code=$(ping_once)
+              echo "$ts retry $i/68 -> HTTP $code"
+            fi
+            if [ "$i" -lt 68 ]; then
+              sleep 298
+            fi
+          done
+          echo "Watchdog interval complete."
