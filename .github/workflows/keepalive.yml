@@ -3,8 +3,10 @@ name: Keep Render Service Awake
 on:
   schedule:
     # Render free web services sleep after 15 minutes without traffic.
-    # Ping every 5 minutes so the production site stays warm.
+    # Two staggered 5-minute schedules keep the site warm even if GitHub
+    # delays one scheduled run during peak load.
     - cron: "*/5 * * * *"
+    - cron: "2-57/5 * * * *"
   workflow_dispatch:
 
 permissions:
